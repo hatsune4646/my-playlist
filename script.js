@@ -39,6 +39,15 @@ async function loadPlaylists() {
         render();
       }
     )
+    .on(
+      "postgres_changes",
+      { event: "DELETE", schema: "public", table: "playlists" },
+      (payload) => {
+        if (!payload.old) return;
+        playlists = playlists.filter((item) => item.id !== payload.old.id);
+        render();
+      }
+    )
     .subscribe();
 
   loadPlaylists();
