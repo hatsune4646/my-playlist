@@ -1,3 +1,9 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const SUPABASE_URL = "https://upmmjgmvcczomorlohcb.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_mGefKlRpxZc79_9m1gF0ew_00K591EE";
+const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
 const grid = document.querySelector("#playlistGrid");
 const count = document.querySelector("#playlistCount");
 const emptyState = document.querySelector("#emptyState");
@@ -5,21 +11,37 @@ const searchInput = document.querySelector("#searchInput");
 const modal = document.querySelector("#playlistModal");
 const form = document.querySelector("#playlistForm");
 
-let playlists = loadPlaylists();
+let playlists = [];
+let realtimeChannel;
 
-function loadPlaylists() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem("shared-playlists") || "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item) =>
-      item &&
-      typeof item.title === "string" &&
-      typeof item.author === "string" &&
-      typeof item.url === "string"
-    );
-  } catch {
-    return [];
+async function loadPlaylists() {
+  const { data, error } = await supabase
+    .from("playlists")
+    .select("id,title,author,url,created_at")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("プレイリストの取得に失敗しました:", error);
+    alert("プレイリストを読み込めませんでした。しばらくしてから再読み込みしてください。");
+    return;
   }
+
+  playlists = data || [];
+  realtimeChannel = supabase
+    .channel("shared-playlists")
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "playlists" },
+      (payload) => {
+        if (!payload.new) return;
+        if (playlists.some((item) => item.id === payload.new.id)) return;
+        playlists = [payload.new, ...playlists];
+        render();
+      }
+    )
+    .subscribe();
+
+  loadPlaylists();
 }
 
 function getSpotifyEmbedUrl(url) {
@@ -117,7 +139,7 @@ modal.addEventListener("click", (event) => {
   if (event.target === modal) modal.close();
 });
 
-form.addEventListener("submit", (event) => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   const formData = new FormData(form);
@@ -130,28 +152,19 @@ form.addEventListener("submit", (event) => {
 
   if (!item.title || !item.author || !item.url) return;
 
-  let saved = [];
-  try {
-    const parsed = JSON.parse(localStorage.getItem("shared-playlists") || "[]");
-    if (Array.isArray(parsed)) saved = parsed;
-  } catch {
-    saved = [];
-  }
+  const { data, error } = await supabase
+    .from("playlists")
+    .insert({ title: item.title, author: item.author, url: item.url })
+    .select()
+    .single();
 
-  saved.unshift(item);
-  try {
-    localStorage.setItem("shared-playlists", JSON.stringify(saved));
-  } catch {
-    alert("プレイリストを保存できませんでした。ブラウザの保存設定を確認してください。");
+  if (error) {
+    console.error("プレイリストの保存に失敗しました:", error);
+    alert("プレイリストを保存できませんでした。");
     return;
   }
 
-  playlists = saved.filter((playlist) =>
-    playlist &&
-    typeof playlist.title === "string" &&
-    typeof playlist.author === "string" &&
-    typeof playlist.url === "string"
-  );
+  if (data) playlists = [data, ...playlists];
   form.reset();
   modal.close();
   searchInput.value = "";
